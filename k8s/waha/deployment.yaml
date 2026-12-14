@@ -31,13 +31,13 @@ spec:
               valueFrom: { secretKeyRef: { name: wa-bot-secrets, key: WAHA_API_KEY } }
           resources:
             requests: { cpu: 100m, memory: 192Mi }
-            limits: { memory: 512Mi }
+            limits: { memory: 1Gi }
           readinessProbe:
             tcpSocket: { port: 3000 }
             initialDelaySeconds: 10
             periodSeconds: 10
           livenessProbe:
-            tcpSocket: { port: 3000 }
+            httpGet: { path: /ping, port: 3000 }
             initialDelaySeconds: 60
             periodSeconds: 30
           volumeMounts:
