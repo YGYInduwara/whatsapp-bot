@@ -1,0 +1,197 @@
+{
+  "name": "Booking confirmations",
+  "nodes": [
+    {
+      "id": "91aeba21-d2d6-4211-a729-7a53b24a3ff2",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "db10158a-3d33-43b8-9dab-e70faef64f7a",
+      "name": "Claim pending bookings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- Claim up to 5 rows atomically BEFORE sending: at-most-once delivery.\nUPDATE bookings b\nSET confirmation_status = 'sending'\nWHERE b.id IN (\n  SELECT id FROM bookings\n  WHERE confirmation_status = 'pending'\n  ORDER BY created_at\n  LIMIT 5\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING b.id, b.customer_phone, b.service_name,\n          to_char(b.booking_time AT TIME ZONE 'Asia/Colombo', 'Dy DD Mon, HH12:MI AM') AS booking_time_local;",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "botdata (Postgres)"
+        }
+      }
+    },
+    {
+      "id": "ea6ff2e2-817f-4970-9f10-3ce189e9d6de",
+      "name": "Skip empty",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Postgres can emit a placeholder item when no rows were claimed; drop it.\nreturn $input.all().filter(i => i.json.id);"
+      }
+    },
+    {
+      "id": "d69918e5-1be9-48f4-a00c-2d69f4d63d91",
+      "name": "Send confirmation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha.wa-bot.svc.cluster.local:3000/api/sendText",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ $env.WAHA_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: 'default', chatId: $json.customer_phone + '@c.us', text: `Hi! Your booking for ${$json.service_name} on ${$json.booking_time_local} is confirmed. Reply 'change' to reschedule.` }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 4000
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "285defa1-826b-4704-b9db-713f3117b6e8",
+      "name": "Mark sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        900,
+        -100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE bookings SET confirmation_status = 'sent', confirmation_sent_at = now() WHERE id = $1;",
+        "options": {
+          "queryReplacement": "={{ [ $('Skip empty').item.json.id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "botdata (Postgres)"
+        }
+      }
+    },
+    {
+      "id": "e2715a6f-a03c-480f-8684-29def9bcd4ae",
+      "name": "Mark failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        900,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE bookings SET confirmation_status = 'failed' WHERE id = $1;",
+        "options": {
+          "queryReplacement": "={{ [ $('Skip empty').item.json.id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "botdata (Postgres)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Claim pending bookings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim pending bookings": {
+      "main": [
+        [
+          {
+            "node": "Skip empty",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip empty": {
+      "main": [
+        [
+          {
+            "node": "Send confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send confirmation": {
+      "main": [
+        [
+          {
+            "node": "Mark sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

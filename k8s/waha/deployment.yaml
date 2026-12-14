@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: waha
+spec:
+  replicas: 1                 # WAHA Core = one session; never run two pods on it
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: waha }
+  template:
+    metadata:
+      labels: { app: waha }
+    spec:
+      containers:
+        - name: waha
+          # Pin a version tag once it works. GOWS needs no Chromium -> much less RAM.
+          image: devlikeapro/waha:latest
+          ports:
+            - containerPort: 3000
+          env:
+            - { name: WHATSAPP_DEFAULT_ENGINE, value: GOWS }
+            - { name: WAHA_DASHBOARD_ENABLED, value: "true" }
+            - { name: WAHA_DASHBOARD_USERNAME, value: admin }
+            - { name: TZ, value: Asia/Colombo }
+            - name: WAHA_DASHBOARD_PASSWORD
+              valueFrom: { secretKeyRef: { name: wa-bot-secrets, key: WAHA_DASHBOARD_PASSWORD } }
+            - name: WAHA_API_KEY
+              valueFrom: { secretKeyRef: { name: wa-bot-secrets, key: WAHA_API_KEY } }
+            - name: WHATSAPP_API_KEY      # older name of the same setting
+              valueFrom: { secretKeyRef: { name: wa-bot-secrets, key: WAHA_API_KEY } }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          readinessProbe:
+            tcpSocket: { port: 3000 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 3000 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          volumeMounts:
+            - { name: sessions, mountPath: /app/.sessions }
+      volumes:
+        - name: sessions
+          persistentVolumeClaim: { claimName: waha-sessions }

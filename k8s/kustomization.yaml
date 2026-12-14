@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wa-bot
+
+resources:
+  - namespace.yaml
+  - postgres/statefulset.yaml
+  - postgres/service.yaml
+  - waha/pvc.yaml
+  - waha/deployment.yaml
+  - waha/service.yaml
+  - n8n/pvc.yaml
+  - n8n/deployment.yaml
+  - n8n/service.yaml
+
+# Secrets come from k8s/secrets.env, which is gitignored (see scripts/gen-secrets.sh).
+secretGenerator:
+  - name: wa-bot-secrets
+    envs:
+      - secrets.env
+
+configMapGenerator:
+  - name: postgres-initdb
+    files:
+      - postgres/initdb/01-init.sh
+      - postgres/initdb/botdata-schema.psql
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: wa-bot

@@ -1,0 +1,196 @@
+{
+  "name": "WhatsApp inbound bot",
+  "nodes": [
+    {
+      "id": "9ff28077-190c-454d-af18-c97431d0a3cf",
+      "name": "WAHA webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "6d7de788-9b4c-4230-9456-68699d6eabef",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WAHA webhook token"
+        }
+      }
+    },
+    {
+      "id": "c525c20d-c059-44f7-a7fa-47ef397a030f",
+      "name": "Filter text messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Keep only real 1:1 text messages from other people.\nconst out = [];\nfor (const item of $input.all()) {\n  const e = item.json.body ?? {};\n  if (e.event !== 'message') continue;\n  const p = e.payload ?? {};\n  if (p.fromMe) continue;\n  const from = String(p.from ?? '');\n  // Skip groups, channels, status. Do NOT whitelist @c.us: WhatsApp now also uses @lid ids.\n  if (from.endsWith('@g.us') || from.endsWith('@newsletter') || from === 'status@broadcast') continue;\n  if (typeof p.body !== 'string' || !p.body.trim()) continue;   // media-only etc.\n  out.push({ json: {\n    id: String(p.id),\n    chatId: from,\n    text: p.body.trim(),\n    waTs: p.timestamp ? new Date(p.timestamp * 1000).toISOString() : null,\n    raw: JSON.stringify(p),\n  }});\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "89fca8b3-755f-4f40-b863-7e20661e7777",
+      "name": "Dedup + log inbound",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH ins AS (\n  INSERT INTO messages (id, chat_id, direction, body, wa_ts, raw)\n  VALUES ($1, $2, 'in', $3, $4::timestamptz, $5::jsonb)\n  ON CONFLICT (id) DO NOTHING\n  RETURNING id, chat_id, body\n), c AS (\n  INSERT INTO contacts (chat_id) SELECT chat_id FROM ins\n  ON CONFLICT (chat_id) DO UPDATE SET last_seen = now()\n)\nSELECT id, chat_id, body FROM ins;",
+        "options": {
+          "queryReplacement": "={{ [ $json.id, $json.chatId, $json.text, $json.waTs, $json.raw ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "botdata (Postgres)"
+        }
+      }
+    },
+    {
+      "id": "2a42a79b-287c-4867-a3c6-0fb15ae81f89",
+      "name": "Choose reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Rows only come through for messages not seen before (dedup in the previous node).\nconst REPLIES = {\n  hi:    \"Hi! I'm the bot. Send 'price' to see pricing, or 'help' for options.\",\n  hello: \"Hi! I'm the bot. Send 'price' to see pricing, or 'help' for options.\",\n  price: \"Our plans start at LKR 4,900/month. Reply 'human' to talk to a person.\",\n  help:  \"Commands: hi, price, human.\",\n  human: \"Okay, a person will reply here shortly.\",\n};\nconst FALLBACK = \"I didn't catch that. Try 'hi', 'price' or 'help'.\";\nreturn $input.all()\n  .filter(i => i.json.id)\n  .map(i => {\n    const key = String(i.json.body).toLowerCase().trim();\n    return { json: { chatId: i.json.chat_id, text: REPLIES[key] ?? FALLBACK } };\n  });"
+      }
+    },
+    {
+      "id": "4e8e00c5-88af-4d65-9d5f-2a0829e5e7a6",
+      "name": "Send via WAHA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha.wa-bot.svc.cluster.local:3000/api/sendText",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "={{ $env.WAHA_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: 'default', chatId: $json.chatId, text: $json.text }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "05f931dc-81a2-4c43-8cad-f30fce425fea",
+      "name": "Log outbound",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO messages (id, chat_id, direction, body) VALUES ('out_' || gen_random_uuid(), $1, 'out', $2);",
+        "options": {
+          "queryReplacement": "={{ [ $('Choose reply').item.json.chatId, $('Choose reply').item.json.text ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "botdata (Postgres)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "WAHA webhook": {
+      "main": [
+        [
+          {
+            "node": "Filter text messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter text messages": {
+      "main": [
+        [
+          {
+            "node": "Dedup + log inbound",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dedup + log inbound": {
+      "main": [
+        [
+          {
+            "node": "Choose reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose reply": {
+      "main": [
+        [
+          {
+            "node": "Send via WAHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send via WAHA": {
+      "main": [
+        [
+          {
+            "node": "Log outbound",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
