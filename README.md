@@ -4,7 +4,7 @@ A self-hosted WhatsApp bot running on a 2-node kubeadm lab cluster:
 **WAHA** (WhatsApp HTTP gateway) → **n8n** (workflow engine) → **PostgreSQL** (n8n backend + bot data).
 Deployed with Kustomize. Secrets stay out of git.
 
-> ⚠️ **Lab use only.** WAHA automates WhatsApp Web, which is against WhatsApp's Terms of Service. The linked number can be banned without warning. Use a spare number. Do not use this for client work or for health/personal data. For production, use the official WhatsApp Business Cloud API.
+> WAHA automates WhatsApp Web, which is against WhatsApp's Terms of Service. The linked number can be banned without warning. Use a spare number. Do not use this for client work or for health/personal data. For production, use the official WhatsApp Business Cloud API.
 
 ---
 
@@ -72,7 +72,7 @@ scripts/bootstrap.sh
 kubectl -n wa-bot get pods                   # expect 3 pods, all 1/1 Running
 ```
 
-Check that Postgres initialised fully:
+Check that Postgres initialized fully :
 ```bash
 kubectl -n wa-bot exec postgres-0 -- psql -U postgres -c '\du' -c '\l'
 # expect roles n8n + botuser, databases n8n + botdata
