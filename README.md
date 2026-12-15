@@ -178,6 +178,9 @@ scripts/psql.sh
 ```
 
 ---
+<img width="1907" height="991" alt="image" src="https://github.com/user-attachments/assets/9b9416b3-0507-46d3-8161-bfcd2804c18a" />
+<img width="1905" height="982" alt="image" src="https://github.com/user-attachments/assets/ed50507e-25b5-4d10-ae8b-bd25e4a130eb" />
+---
 
 ## Operations
 
